@@ -1,6 +1,45 @@
 import { Request, Response, NextFunction } from 'express';
-import { importOrdersFromCsv } from '../services/import.service';
+import {
+  importOrdersFromSpreadsheet,
+  importMatchedOrderRows,
+} from '../services/import.service';
 import { sendSuccess } from '../utils/api-response';
+
+export const importMatchedOrders = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    if (req.user?.role !== 'USER') {
+      const error: any = new Error(
+        'Access denied. Only users can upload orders. Admin has view-only access.'
+      );
+      error.status = 403;
+      throw error;
+    }
+
+    const rows = req.body?.rows;
+    if (!Array.isArray(rows)) {
+      const error: any = new Error('rows array is required');
+      error.status = 400;
+      throw error;
+    }
+
+    const result = await importMatchedOrderRows(rows, req.user.userId);
+    res
+      .status(200)
+      .json(sendSuccess('Matched orders imported successfully', result));
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      error.message.includes('Missing required CSV columns')
+    ) {
+      (error as any).status = 400;
+    }
+    next(error);
+  }
+};
 
 export const importOrders = async (
   req: Request,
@@ -32,7 +71,7 @@ export const importOrders = async (
     const userId = req.user.userId;
 
     for (const file of files) {
-      const result = await importOrdersFromCsv(file.buffer, userId);
+      const result = await importOrdersFromSpreadsheet(file.buffer, file.originalname, userId);
       overallResult.total += result.total;
       overallResult.imported += result.imported;
       overallResult.duplicates += result.duplicates;

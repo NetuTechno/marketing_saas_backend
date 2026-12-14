@@ -1,20 +1,12 @@
 import { parse } from 'csv-parse/sync';
+import * as XLSX from 'xlsx';
 import { prisma } from '../config/prisma';
 import { requiredCsvHeaders, csvToModelMap, normalizeDate } from '../utils/csv.utils';
 import { Prisma } from '@prisma/client';
 
-export const importOrdersFromCsv = async (csvBuffer: Buffer, userId?: string) => {
-  // Parse CSV
-  const records: any[] = parse(csvBuffer, {
-    columns: true,
-    skip_empty_lines: true,
-    trim: true,
-    bom: true, // Handle UTF-8 BOM
-    relax_column_count: true,
-  });
-
+const importParsedRecords = async (records: any[], userId?: string) => {
   if (records.length === 0) {
-    throw new Error('CSV is empty');
+    throw new Error('Spreadsheet is empty');
   }
 
   // Validate headers from the first record
@@ -26,16 +18,16 @@ export const importOrdersFromCsv = async (csvBuffer: Buffer, userId?: string) =>
 
   const validOrders = [];
   let failedRows = 0;
-  
-  // To handle duplicates within the CSV itself
+
+  // To handle duplicates within the file itself
   const seenUniqueKeys = new Set<string>();
   let duplicateRows = 0;
 
   for (const record of records) {
     try {
-      const orderId = record['Order ID'];
-      const sku = record['SKU'];
-      
+      const orderId = String(record['Order ID'] ?? '').trim();
+      const sku = String(record['SKU'] ?? '').trim();
+
       if (!orderId || !sku) {
         if (failedRows === 0) console.log('❌ Failed: Missing Order ID or SKU.', { orderId, sku, record });
         failedRows++;
@@ -48,11 +40,11 @@ export const importOrdersFromCsv = async (csvBuffer: Buffer, userId?: string) =>
         continue;
       }
 
-      const orderPlaceDateStr = record['Order Place Date'];
-      const orderPlaceDate = normalizeDate(orderPlaceDateStr);
+      const orderPlaceDateVal = record['Order Place Date'];
+      const orderPlaceDate = normalizeDate(orderPlaceDateVal);
 
       if (!orderPlaceDate) {
-        if (failedRows === 0) console.log('❌ Failed: Invalid Date.', { orderPlaceDateStr });
+        if (failedRows === 0) console.log('❌ Failed: Invalid Date.', { orderPlaceDateVal });
         failedRows++;
         continue;
       }
@@ -61,10 +53,10 @@ export const importOrdersFromCsv = async (csvBuffer: Buffer, userId?: string) =>
 
       validOrders.push({
         orderId,
-        warehouseCode: record['Warehouse Code'] || '',
-        shipToName: record['Ship To Name'] || '',
-        shipToState: record['Ship To State'] || '',
-        phoneNumber: record['Phone Number'] || '',
+        warehouseCode: String(record['Warehouse Code'] ?? '').trim(),
+        shipToName: String(record['Ship To Name'] ?? '').trim(),
+        shipToState: String(record['Ship To State'] ?? '').trim(),
+        phoneNumber: String(record['Phone Number'] ?? '').trim(),
         sku,
         orderPlaceDate,
         userId: userId || null,
@@ -82,11 +74,11 @@ export const importOrdersFromCsv = async (csvBuffer: Buffer, userId?: string) =>
       data: validOrders,
       skipDuplicates: true,
     });
-    
+
     importedRows = result.count;
-    
+
     // The ones that were skipped by DB because they already exist are also duplicates
-    duplicateRows += (validOrders.length - importedRows);
+    duplicateRows += validOrders.length - importedRows;
   }
 
   return {
@@ -95,4 +87,58 @@ export const importOrdersFromCsv = async (csvBuffer: Buffer, userId?: string) =>
     duplicates: duplicateRows,
     failed: failedRows,
   };
+};
+
+export const importMatchedOrderRows = async (rows: any[], userId?: string) => {
+  if (!Array.isArray(rows) || rows.length === 0) {
+    return {
+      total: 0,
+      imported: 0,
+      duplicates: 0,
+      failed: 0,
+    };
+  }
+  return importParsedRecords(rows, userId);
+};
+
+export const importOrdersFromCsv = async (csvBuffer: Buffer, userId?: string) => {
+  const records: any[] = parse(csvBuffer, {
+    columns: true,
+    skip_empty_lines: true,
+    trim: true,
+    bom: true, // Handle UTF-8 BOM
+    relax_column_count: true,
+  });
+
+  if (records.length === 0) {
+    throw new Error('CSV is empty');
+  }
+
+  return importParsedRecords(records, userId);
+};
+
+export const importOrdersFromSpreadsheet = async (
+  fileBuffer: Buffer,
+  originalName: string,
+  userId?: string
+) => {
+  const lower = originalName.toLowerCase();
+  if (lower.endsWith('.csv')) {
+    return importOrdersFromCsv(fileBuffer, userId);
+  }
+
+  const workbook = XLSX.read(fileBuffer, { type: 'buffer', cellDates: true });
+  const firstSheetName = workbook.SheetNames[0];
+  if (!firstSheetName) {
+    throw new Error('Excel file has no worksheets');
+  }
+
+  const sheet = workbook.Sheets[firstSheetName];
+  const records: any[] = XLSX.utils.sheet_to_json(sheet, { defval: '' });
+
+  if (records.length === 0) {
+    throw new Error('Excel sheet is empty');
+  }
+
+  return importParsedRecords(records, userId);
 };

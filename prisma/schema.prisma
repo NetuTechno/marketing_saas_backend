@@ -18,9 +18,10 @@ model User {
   email     String   @unique
   password  String
   role      Role     @default(USER)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-  orders    Order[]
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+  orders            Order[]
+  externalAuthCodes ExternalAuthCode[]
 
   @@index([email])
 }
@@ -47,4 +48,19 @@ model Order {
   @@index([sku])
   @@index([orderPlaceDate])
   @@index([userId])
+}
+
+model ExternalAuthCode {
+  id        String    @id @default(uuid())
+  code      String    @unique
+  userId    String
+  state     String?
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([code])
+  @@index([expiresAt])
 }
