@@ -142,7 +142,12 @@ export const getOrderFilters = async (user: JwtPayload) => {
           WHERE "uploadDate" IS NOT NULL
           ORDER BY "uploadDate" DESC
         `
-      : Promise.resolve([]),
+      : prisma.$queryRaw<Array<{ uploadDate: string }>>`
+          SELECT DISTINCT TO_CHAR("uploadDate" AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD') AS "uploadDate"
+          FROM "Order"
+          WHERE "uploadDate" IS NOT NULL AND "userId" = ${user.userId}
+          ORDER BY "uploadDate" DESC
+        `,
   ]);
 
   let uploadersList: Array<{ id: string; name: string; email: string }> = [];
