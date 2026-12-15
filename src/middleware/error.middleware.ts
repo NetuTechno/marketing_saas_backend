@@ -12,7 +12,8 @@ export const errorMiddleware = (
   console.error('❌ Error:', err.message);
 
   if (err instanceof ZodError) {
-    return res.status(400).json(sendError('Validation error', err.format()));
+    const firstMessage = err.issues[0]?.message || 'Validation error';
+    return res.status(400).json(sendError(firstMessage, err.format()));
   }
 
   if (err instanceof Prisma.PrismaClientKnownRequestError) {

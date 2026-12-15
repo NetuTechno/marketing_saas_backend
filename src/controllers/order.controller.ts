@@ -4,6 +4,7 @@ import {
   getOrderFilters,
   getOrderById,
   deleteOrder,
+  deleteOrdersByOrderIds,
   getOrderAnalytics,
 } from '../services/order.service';
 import { getOrdersQuerySchema, getAnalyticsQuerySchema } from '../validators/order.validator';
@@ -89,6 +90,32 @@ export const listOrderAnalytics = async (
     const query = getAnalyticsQuerySchema.parse(req.query);
     const analytics = await getOrderAnalytics(query, req.user!);
     res.status(200).json(sendSuccess('Analytics fetched successfully', analytics));
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const removeBatchOrders = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const { orderIds = [], fallbackPairs = [] } = req.body || {};
+    if (!Array.isArray(orderIds)) {
+      const error: any = new Error('orderIds array is required');
+      error.status = 400;
+      return next(error);
+    }
+
+    const result = await deleteOrdersByOrderIds(
+      orderIds,
+      req.user!,
+      Array.isArray(fallbackPairs) ? fallbackPairs : []
+    );
+    res
+      .status(200)
+      .json(sendSuccess('Batch orders deleted successfully', result));
   } catch (error) {
     next(error);
   }

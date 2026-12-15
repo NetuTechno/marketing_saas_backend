@@ -4,7 +4,14 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { prisma } from '../config/prisma';
 import { env } from '../config/env';
-import { signupSchema, loginSchema } from '../validators/auth.validator';
+import {
+  signupSchema,
+  loginSchema,
+  forgotPasswordSendOtpSchema,
+  forgotPasswordVerifyOtpSchema,
+  forgotPasswordResetSchema,
+} from '../validators/auth.validator';
+import { sendPasswordResetOtpEmail } from '../services/email.service';
 import { sendSuccess } from '../utils/api-response';
 import { JwtPayload } from '../types/auth.types';
 
@@ -33,7 +40,8 @@ export const signup = async (
         name: input.name,
         email: input.email.toLowerCase(),
         password: hashedPassword,
-        role: input.role,
+        // Always enforce USER role on public registration
+        role: 'USER',
       },
     });
 
@@ -276,6 +284,243 @@ export const exchangeExternalCode = async (
         user: authCode.user,
         token,
       })
+    );
+  } catch (error) {
+    next(error);
+  }
+};
+
+const OTP_EXPIRY_MINUTES = 10;
+const OTP_RESEND_COOLDOWN_SECONDS = 60;
+const OTP_MAX_ATTEMPTS = 5;
+const RESET_TOKEN_EXPIRY_MINUTES = 15;
+
+const hashValue = (value: string) =>
+  crypto.createHash('sha256').update(value).digest('hex');
+
+const safeHashEqual = (a: string, b: string) => {
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  return bufA.length === bufB.length && crypto.timingSafeEqual(bufA, bufB);
+};
+
+export const sendForgotPasswordOtp = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const input = forgotPasswordSendOtpSchema.parse(req.body);
+    const email = input.email.trim().toLowerCase();
+
+    const user = await prisma.user.findUnique({
+      where: { email },
+      select: { id: true, name: true, email: true },
+    });
+
+    if (!user) {
+      const error: any = new Error('No account found with this email address');
+      error.status = 404;
+      throw error;
+    }
+
+    const existingOtp = await prisma.passwordResetOtp.findUnique({
+      where: { email },
+    });
+
+    const now = new Date();
+    if (existingOtp) {
+      const elapsedSeconds = Math.floor(
+        (now.getTime() - existingOtp.lastSentAt.getTime()) / 1000
+      );
+      if (elapsedSeconds < OTP_RESEND_COOLDOWN_SECONDS) {
+        const waitSeconds = OTP_RESEND_COOLDOWN_SECONDS - elapsedSeconds;
+        const error: any = new Error(
+          `Please wait ${waitSeconds} seconds before requesting a new OTP`
+        );
+        error.status = 429;
+        throw error;
+      }
+    }
+
+    const otp = crypto.randomInt(100000, 1000000).toString();
+    const otpHash = hashValue(otp);
+    const expiresAt = new Date(now.getTime() + OTP_EXPIRY_MINUTES * 60 * 1000);
+
+    await prisma.passwordResetOtp.upsert({
+      where: { email },
+      create: {
+        email,
+        otpHash,
+        attempts: 0,
+        lastSentAt: now,
+        expiresAt,
+      },
+      update: {
+        otpHash,
+        resetTokenHash: null,
+        attempts: 0,
+        lastSentAt: now,
+        expiresAt,
+        verifiedAt: null,
+        resetExpiresAt: null,
+      },
+    });
+
+    await sendPasswordResetOtpEmail(email, otp, user.name);
+
+    res.status(200).json(
+      sendSuccess('A 6-digit OTP has been sent to your email address', {
+        expiresInSeconds: OTP_EXPIRY_MINUTES * 60,
+        resendCooldownSeconds: OTP_RESEND_COOLDOWN_SECONDS,
+      })
+    );
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const verifyForgotPasswordOtp = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const input = forgotPasswordVerifyOtpSchema.parse(req.body);
+    const email = input.email.trim().toLowerCase();
+
+    const record = await prisma.passwordResetOtp.findUnique({
+      where: { email },
+    });
+
+    if (!record) {
+      const error: any = new Error(
+        'No OTP request found for this email. Please request a new OTP.'
+      );
+      error.status = 400;
+      throw error;
+    }
+
+    const now = new Date();
+    if (record.expiresAt <= now) {
+      const error: any = new Error('OTP has expired. Please request a new OTP.');
+      error.status = 400;
+      throw error;
+    }
+
+    if (record.attempts >= OTP_MAX_ATTEMPTS) {
+      const error: any = new Error(
+        'Maximum OTP verification attempts exceeded. Please request a new OTP.'
+      );
+      error.status = 429;
+      throw error;
+    }
+
+    const submittedHash = hashValue(input.otp.trim());
+    if (!safeHashEqual(submittedHash, record.otpHash)) {
+      const nextAttempts = record.attempts + 1;
+      await prisma.passwordResetOtp.update({
+        where: { email },
+        data: { attempts: nextAttempts },
+      });
+
+      const remaining = OTP_MAX_ATTEMPTS - nextAttempts;
+      const error: any = new Error(
+        remaining > 0
+          ? `Invalid OTP. ${remaining} attempt${remaining === 1 ? '' : 's'} remaining.`
+          : 'Maximum OTP verification attempts exceeded. Please request a new OTP.'
+      );
+      error.status = remaining > 0 ? 400 : 429;
+      throw error;
+    }
+
+    const resetToken = crypto.randomBytes(32).toString('hex');
+    const resetTokenHash = hashValue(resetToken);
+    const resetExpiresAt = new Date(
+      now.getTime() + RESET_TOKEN_EXPIRY_MINUTES * 60 * 1000
+    );
+
+    await prisma.passwordResetOtp.update({
+      where: { email },
+      data: {
+        resetTokenHash,
+        verifiedAt: now,
+        resetExpiresAt,
+      },
+    });
+
+    res.status(200).json(
+      sendSuccess('OTP verified successfully. You can now set a new password.', {
+        resetToken,
+      })
+    );
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const resetPassword = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const input = forgotPasswordResetSchema.parse(req.body);
+    const email = input.email.trim().toLowerCase();
+
+    const record = await prisma.passwordResetOtp.findUnique({
+      where: { email },
+    });
+
+    const now = new Date();
+    if (
+      !record ||
+      !record.verifiedAt ||
+      !record.resetTokenHash ||
+      !record.resetExpiresAt ||
+      record.resetExpiresAt <= now
+    ) {
+      const error: any = new Error(
+        'OTP verification has expired or is invalid. Please request a new OTP.'
+      );
+      error.status = 400;
+      throw error;
+    }
+
+    const submittedTokenHash = hashValue(input.resetToken);
+    if (!safeHashEqual(submittedTokenHash, record.resetTokenHash)) {
+      const error: any = new Error(
+        'Invalid verification token. Please verify your OTP again.'
+      );
+      error.status = 400;
+      throw error;
+    }
+
+    const user = await prisma.user.findUnique({
+      where: { email },
+      select: { id: true },
+    });
+
+    if (!user) {
+      const error: any = new Error('Account not found');
+      error.status = 404;
+      throw error;
+    }
+
+    const hashedPassword = await bcrypt.hash(input.newPassword, 10);
+
+    await prisma.$transaction([
+      prisma.user.update({
+        where: { id: user.id },
+        data: { password: hashedPassword },
+      }),
+      prisma.passwordResetOtp.delete({
+        where: { email },
+      }),
+    ]);
+
+    res.status(200).json(
+      sendSuccess('Password has been reset successfully. You can now log in.')
     );
   } catch (error) {
     next(error);

@@ -16,6 +16,7 @@ export const getOrders = async (query: GetOrdersQuery, user: JwtPayload) => {
     phoneNumber,
     fromDate,
     toDate,
+    uploadDate,
     sortBy,
     sortOrder,
   } = query;
@@ -41,13 +42,22 @@ export const getOrders = async (query: GetOrdersQuery, user: JwtPayload) => {
   if (shipToName) where.shipToName = { contains: shipToName, mode: 'insensitive' };
   if (phoneNumber) where.phoneNumber = { contains: phoneNumber, mode: 'insensitive' };
 
-  if (fromDate || toDate) {
-    where.orderPlaceDate = {};
-    if (fromDate) where.orderPlaceDate.gte = new Date(fromDate);
+  if (uploadDate) {
+    const startOfUploadDay = new Date(`${uploadDate}T00:00:00.000+05:30`);
+    const endOfUploadDay = new Date(`${uploadDate}T23:59:59.999+05:30`);
+    if (!isNaN(startOfUploadDay.getTime()) && !isNaN(endOfUploadDay.getTime())) {
+      where.uploadDate = {
+        gte: startOfUploadDay,
+        lte: endOfUploadDay,
+      };
+    }
+  } else if (fromDate || toDate) {
+    where.uploadDate = {};
+    if (fromDate) {
+      where.uploadDate.gte = new Date(`${fromDate}T00:00:00.000+05:30`);
+    }
     if (toDate) {
-      const endOfDay = new Date(toDate);
-      endOfDay.setHours(23, 59, 59, 999);
-      where.orderPlaceDate.lte = endOfDay;
+      where.uploadDate.lte = new Date(`${toDate}T23:59:59.999+05:30`);
     }
   }
 
@@ -100,7 +110,7 @@ export const getOrderFilters = async (user: JwtPayload) => {
     where.userId = user.userId;
   }
 
-  const [warehouses, states, skus, allUsers, unassignedCount] = await Promise.all([
+  const [warehouses, states, skus, allUsers, unassignedCount, uploadDateRows] = await Promise.all([
     prisma.order.findMany({
       select: { warehouseCode: true },
       distinct: ['warehouseCode'],
@@ -125,6 +135,14 @@ export const getOrderFilters = async (user: JwtPayload) => {
     user.role === 'ADMIN'
       ? prisma.order.count({ where: { userId: null } })
       : Promise.resolve(0),
+    user.role === 'ADMIN'
+      ? prisma.$queryRaw<Array<{ uploadDate: string }>>`
+          SELECT DISTINCT TO_CHAR("uploadDate" AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD') AS "uploadDate"
+          FROM "Order"
+          WHERE "uploadDate" IS NOT NULL
+          ORDER BY "uploadDate" DESC
+        `
+      : Promise.resolve([]),
   ]);
 
   let uploadersList: Array<{ id: string; name: string; email: string }> = [];
@@ -148,6 +166,7 @@ export const getOrderFilters = async (user: JwtPayload) => {
     states: states.map((s) => s.shipToState),
     skus: skus.map((s) => s.sku),
     uploaders: uploadersList,
+    uploadDates: uploadDateRows.map((r) => r.uploadDate),
   };
 };
 
@@ -187,6 +206,58 @@ export const deleteOrder = async (id: string, user: JwtPayload) => {
   return prisma.order.delete({
     where: { id },
   });
+};
+
+export const deleteOrdersByOrderIds = async (
+  orderIds: string[],
+  user: JwtPayload,
+  fallbackPairs: Array<{ shipToName?: string; sku?: string }> = []
+) => {
+  const cleanOrderIds = Array.from(
+    new Set(
+      (orderIds || [])
+        .map((id) => String(id || '').trim())
+        .filter((id) => id.length > 0 && id.toUpperCase() !== 'N/A' && id !== '-')
+    )
+  );
+
+  let deletedCount = 0;
+
+  if (cleanOrderIds.length > 0) {
+    // Strictly scoped to the authenticated user's own orders only
+    const result = await prisma.order.deleteMany({
+      where: {
+        userId: user.userId,
+        orderId: { in: cleanOrderIds },
+      },
+    });
+    deletedCount += result.count;
+  }
+
+  // Fallback for older batches where batch.results held Amazon 3-7-7 orderNumber instead of Excel Order ID
+  if (deletedCount === 0 && Array.isArray(fallbackPairs) && fallbackPairs.length > 0) {
+    const validPairs = fallbackPairs
+      .map((p) => ({
+        shipToName: String(p?.shipToName || '').trim(),
+        sku: String(p?.sku || '').trim(),
+      }))
+      .filter((p) => p.shipToName && p.sku);
+
+    if (validPairs.length > 0) {
+      const result = await prisma.order.deleteMany({
+        where: {
+          userId: user.userId,
+          OR: validPairs.map((p) => ({
+            shipToName: { equals: p.shipToName, mode: 'insensitive' },
+            sku: { equals: p.sku, mode: 'insensitive' },
+          })),
+        },
+      });
+      deletedCount += result.count;
+    }
+  }
+
+  return { deletedCount };
 };
 
 export const getOrderAnalytics = async (query: GetAnalyticsQuery, user: JwtPayload) => {

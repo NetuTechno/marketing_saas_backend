@@ -5,6 +5,7 @@ import {
   listOrderAnalytics,
   getOrder,
   removeOrder,
+  removeBatchOrders,
 } from '../controllers/order.controller';
 import { authenticate } from '../middleware/auth.middleware';
 
@@ -16,6 +17,7 @@ router.use(authenticate);
 router.get('/filters', listOrderFilters); // MUST be before /:id
 router.get('/analytics', listOrderAnalytics); // MUST be before /:id
 router.get('/', listOrders);
+router.post('/delete-batch-orders', removeBatchOrders);
 router.get('/:id', getOrder);
 router.delete('/:id', removeOrder);
 

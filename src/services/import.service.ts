@@ -69,9 +69,11 @@ const importParsedRecords = async (records: any[], userId?: string) => {
   let importedRows = 0;
 
   if (validOrders.length > 0) {
+    // Capture one upload instant immediately before inserting this batch.
+    const uploadDate = new Date();
     // Insert into DB using createMany with skipDuplicates
     const result = await prisma.order.createMany({
-      data: validOrders,
+      data: validOrders.map((order) => ({ ...order, uploadDate })),
       skipDuplicates: true,
     });
 

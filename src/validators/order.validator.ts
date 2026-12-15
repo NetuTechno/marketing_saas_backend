@@ -12,7 +12,11 @@ export const getOrdersQuerySchema = z.object({
   phoneNumber: z.string().optional(),
   fromDate: z.string().optional(),
   toDate: z.string().optional(),
-  sortBy: z.enum(['orderId', 'warehouseCode', 'shipToName', 'shipToState', 'sku', 'orderPlaceDate', 'createdAt']).default('orderPlaceDate'),
+  uploadDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'uploadDate must be in YYYY-MM-DD format')
+    .optional(),
+  sortBy: z.enum(['orderId', 'warehouseCode', 'shipToName', 'shipToState', 'sku', 'orderPlaceDate', 'uploadDate', 'createdAt']).default('orderPlaceDate'),
   sortOrder: z.enum(['asc', 'desc']).default('desc'),
 });
 

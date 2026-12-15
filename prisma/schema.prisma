@@ -35,13 +35,14 @@ model Order {
   phoneNumber    String
   sku            String
   orderPlaceDate DateTime
+  uploadDate     DateTime @default(now()) @db.Timestamptz(3)
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
   userId         String?
   user           User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
 
-  @@unique([orderId, sku])
+  @@unique([userId, orderId, sku])
   @@index([orderId])
   @@index([warehouseCode])
   @@index([shipToState])
@@ -62,5 +63,22 @@ model ExternalAuthCode {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([code])
+  @@index([expiresAt])
+}
+
+model PasswordResetOtp {
+  id             String    @id @default(uuid())
+  email          String    @unique
+  otpHash        String
+  resetTokenHash String?
+  attempts       Int       @default(0)
+  lastSentAt     DateTime  @default(now())
+  expiresAt      DateTime
+  verifiedAt     DateTime?
+  resetExpiresAt DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([email])
   @@index([expiresAt])
 }
