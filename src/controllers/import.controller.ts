@@ -26,7 +26,12 @@ export const importMatchedOrders = async (
       throw error;
     }
 
-    const result = await importMatchedOrderRows(rows, req.user.userId);
+    const batchId =
+      typeof req.body?.batchId === 'string' && req.body.batchId.trim()
+        ? req.body.batchId.trim()
+        : undefined;
+
+    const result = await importMatchedOrderRows(rows, req.user.userId, batchId);
     res
       .status(200)
       .json(sendSuccess('Matched orders imported successfully', result));

@@ -34,6 +34,7 @@ model Order {
   shipToState    String
   phoneNumber    String
   sku            String
+  asin           String?
   orderPlaceDate DateTime
   uploadDate     DateTime @default(now()) @db.Timestamptz(3)
   createdAt      DateTime @default(now())
@@ -41,14 +42,17 @@ model Order {
 
   userId         String?
   user           User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  batchId        String?
 
   @@unique([userId, orderId, sku])
   @@index([orderId])
   @@index([warehouseCode])
   @@index([shipToState])
   @@index([sku])
+  @@index([asin])
   @@index([orderPlaceDate])
   @@index([userId])
+  @@index([batchId])
 }
 
 model ExternalAuthCode {

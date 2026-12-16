@@ -11,7 +11,9 @@ export const getOrders = async (query: GetOrdersQuery, user: JwtPayload) => {
     warehouseCode,
     shipToState,
     sku,
+    asin,
     userId,
+    batchId,
     shipToName,
     phoneNumber,
     fromDate,
@@ -39,6 +41,8 @@ export const getOrders = async (query: GetOrdersQuery, user: JwtPayload) => {
   if (warehouseCode) where.warehouseCode = warehouseCode;
   if (shipToState) where.shipToState = shipToState;
   if (sku) where.sku = sku;
+  if (asin) where.asin = asin;
+  if (batchId) where.batchId = batchId;
   if (shipToName) where.shipToName = { contains: shipToName, mode: 'insensitive' };
   if (phoneNumber) where.phoneNumber = { contains: phoneNumber, mode: 'insensitive' };
 
@@ -69,6 +73,7 @@ export const getOrders = async (query: GetOrdersQuery, user: JwtPayload) => {
       { shipToState: { contains: search, mode: 'insensitive' } },
       { phoneNumber: { contains: search, mode: 'insensitive' } },
       { sku: { contains: search, mode: 'insensitive' } },
+      { asin: { contains: search, mode: 'insensitive' } },
     ];
   }
 
@@ -93,8 +98,25 @@ export const getOrders = async (query: GetOrdersQuery, user: JwtPayload) => {
     prisma.order.count({ where }),
   ]);
 
+  let ordersWithAsin = orders as any[];
+  if (ordersWithAsin.length > 0 && !('asin' in ordersWithAsin[0])) {
+    try {
+      const ids = ordersWithAsin.map((o) => o.id);
+      const asinRows = await prisma.$queryRaw<Array<{ id: string; asin: string | null }>>`
+        SELECT "id", "asin" FROM "Order" WHERE "id" = ANY(${ids}::text[])
+      `;
+      const asinMap = new Map(asinRows.map((r) => [r.id, r.asin]));
+      ordersWithAsin = ordersWithAsin.map((o) => ({
+        ...o,
+        asin: asinMap.get(o.id) ?? null,
+      }));
+    } catch {
+      // Ignore if asin column does not exist yet
+    }
+  }
+
   return {
-    orders,
+    orders: ordersWithAsin,
     pagination: {
       page,
       limit,

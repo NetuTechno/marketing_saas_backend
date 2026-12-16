@@ -4,7 +4,11 @@ import { prisma } from '../config/prisma';
 import { requiredCsvHeaders, csvToModelMap, normalizeDate } from '../utils/csv.utils';
 import { Prisma } from '@prisma/client';
 
-const importParsedRecords = async (records: any[], userId?: string) => {
+const importParsedRecords = async (
+  records: any[],
+  userId?: string,
+  batchId?: string
+) => {
   if (records.length === 0) {
     throw new Error('Spreadsheet is empty');
   }
@@ -51,6 +55,9 @@ const importParsedRecords = async (records: any[], userId?: string) => {
 
       seenUniqueKeys.add(uniqueKey);
 
+      const rawAsin = record['ASIN'] ?? record['Asin'] ?? record['asin'] ?? '';
+      const asin = String(rawAsin).trim() || null;
+
       validOrders.push({
         orderId,
         warehouseCode: String(record['Warehouse Code'] ?? '').trim(),
@@ -58,8 +65,10 @@ const importParsedRecords = async (records: any[], userId?: string) => {
         shipToState: String(record['Ship To State'] ?? '').trim(),
         phoneNumber: String(record['Phone Number'] ?? '').trim(),
         sku,
+        asin,
         orderPlaceDate,
         userId: userId || null,
+        batchId: batchId || null,
       });
     } catch (err) {
       failedRows++;
@@ -91,7 +100,11 @@ const importParsedRecords = async (records: any[], userId?: string) => {
   };
 };
 
-export const importMatchedOrderRows = async (rows: any[], userId?: string) => {
+export const importMatchedOrderRows = async (
+  rows: any[],
+  userId?: string,
+  batchId?: string
+) => {
   if (!Array.isArray(rows) || rows.length === 0) {
     return {
       total: 0,
@@ -100,7 +113,7 @@ export const importMatchedOrderRows = async (rows: any[], userId?: string) => {
       failed: 0,
     };
   }
-  return importParsedRecords(rows, userId);
+  return importParsedRecords(rows, userId, batchId);
 };
 
 export const importOrdersFromCsv = async (csvBuffer: Buffer, userId?: string) => {

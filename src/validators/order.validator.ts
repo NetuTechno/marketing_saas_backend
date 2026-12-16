@@ -7,7 +7,9 @@ export const getOrdersQuerySchema = z.object({
   warehouseCode: z.string().optional(),
   shipToState: z.string().optional(),
   sku: z.string().optional(),
+  asin: z.string().optional(),
   userId: z.string().optional(),
+  batchId: z.string().optional(),
   shipToName: z.string().optional(),
   phoneNumber: z.string().optional(),
   fromDate: z.string().optional(),
@@ -16,7 +18,7 @@ export const getOrdersQuerySchema = z.object({
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/, 'uploadDate must be in YYYY-MM-DD format')
     .optional(),
-  sortBy: z.enum(['orderId', 'warehouseCode', 'shipToName', 'shipToState', 'sku', 'orderPlaceDate', 'uploadDate', 'createdAt']).default('orderPlaceDate'),
+  sortBy: z.enum(['orderId', 'warehouseCode', 'shipToName', 'shipToState', 'sku', 'asin', 'orderPlaceDate', 'uploadDate', 'createdAt']).default('orderPlaceDate'),
   sortOrder: z.enum(['asc', 'desc']).default('desc'),
 });
 

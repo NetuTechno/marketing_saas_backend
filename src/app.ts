@@ -27,7 +27,7 @@ function isAllowedOrigin(origin: string): boolean {
     env.FRONTEND_URL,
     env.ORDEROS_FRONTEND_URL,
     'http://localhost:3000',
-    'http://localhost:3001',
+    'http://localhost:3002',
     'https://marketing-saas-frontend-alpha.vercel.app',
     'https://netuorderos.io',
     'https://www.netuorderos.io',
